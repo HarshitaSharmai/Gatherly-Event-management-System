@@ -1,0 +1,122 @@
+// Prisma schema: PostgreSQL. Dynamic, organizer-defined structures (landing page
+// layout, registration form definition, submitted answers) are stored as JSONB;
+// everything that must be queried, counted or constrained is a real column.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  ORG
+  ADMIN
+}
+
+enum EventMode {
+  ONLINE
+  OFFLINE
+}
+
+enum EventStatus {
+  DRAFT
+  PUBLISHED
+  CLOSED
+  CANCELLED
+}
+
+/// An organization account (role ORG) or the platform admin (role ADMIN).
+model User {
+  id           String   @id @default(cuid())
+  name         String
+  email        String   @unique
+  phone        String
+  passwordHash String
+  logoUrl      String?
+  description  String?
+  role         Role     @default(ORG)
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now())
+
+  events Event[]
+}
+
+model Event {
+  id             String      @id @default(cuid())
+  orgId          String
+  slug           String      @unique
+  title          String
+  description    String
+  category       String
+  date           DateTime    @db.Date
+  startTime      String // "HH:mm" 24h
+  endTime        String // "HH:mm" 24h
+  mode           EventMode
+  venue          String // address (offline) or meeting link (online)
+  organizerName  String
+  contactEmail   String
+  contactPhone   String
+  bannerUrl      String?
+  logoUrl        String?
+  galleryUrls    String[]
+  promoVideoUrl  String?
+  status         EventStatus @default(DRAFT)
+  /// Set when a platform admin removes the event; organizers cannot re-publish it.
+  takenDown      Boolean     @default(false)
+  maxCapacity    Int         @default(100)
+  regStartDate   DateTime?
+  regEndDate     DateTime?
+  /// templateId, theme, fonts, ordered sections + content  (validated by Zod)
+  landingConfig  Json
+  /// Array of registration form field definitions (validated by Zod)
+  formFields     Json
+  createdAt      DateTime    @default(now())
+  updatedAt      DateTime    @updatedAt
+
+  org              User             @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  ticketCategories TicketCategory[]
+  registrations    Registration[]
+
+  @@index([orgId, status])
+  @@index([status, date])
+}
+
+model TicketCategory {
+  id              String  @id @default(cuid())
+  eventId         String
+  name            String
+  description     String?
+  capacity        Int
+  /// Denormalised counter, only ever changed inside the registration transaction.
+  registeredCount Int     @default(0)
+  sortOrder       Int     @default(0)
+
+  event         Event          @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  registrations Registration[]
+
+  @@index([eventId])
+}
+
+model Registration {
+  id                String   @id @default(cuid())
+  registrationCode  String   @unique
+  eventId           String
+  ticketCategoryId  String
+  participantName   String
+  participantEmail  String
+  participantPhone  String
+  /// { [formFieldId]: submitted value }
+  responses         Json
+  createdAt         DateTime @default(now())
+
+  event          Event          @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  ticketCategory TicketCategory @relation(fields: [ticketCategoryId], references: [id], onDelete: Restrict)
+
+  // One registration per email per event (email stored lower-cased).
+  @@unique([eventId, participantEmail])
+  @@index([eventId, createdAt])
+  @@index([ticketCategoryId])
+}
